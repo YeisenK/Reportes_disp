@@ -1,0 +1,548 @@
+\documentclass[11pt,a4paper]{article}
+
+% ---------------------------------------------------------------------
+% Encoding & language
+% ---------------------------------------------------------------------
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish]{babel}
+
+% ---------------------------------------------------------------------
+% Layout & typography
+% ---------------------------------------------------------------------
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{microtype}
+\usepackage{parskip}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{lastpage}
+
+% ---------------------------------------------------------------------
+% Tables, code, colors, links
+% ---------------------------------------------------------------------
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage[colorlinks=true,linkcolor=blue!60!black,urlcolor=blue!60!black]{hyperref}
+\usepackage{enumitem}
+
+% ---------------------------------------------------------------------
+% Colors
+% ---------------------------------------------------------------------
+\definecolor{codebg}{HTML}{F4F6FA}
+\definecolor{codekeyword}{HTML}{1565C0}
+\definecolor{codestring}{HTML}{2E7D32}
+\definecolor{codecomment}{HTML}{616161}
+\definecolor{tableheader}{HTML}{1565C0}
+
+% ---------------------------------------------------------------------
+% Listings setup
+% ---------------------------------------------------------------------
+\lstdefinelanguage{httpjson}{
+  morekeywords={GET,POST,PUT,DELETE,PATCH,HTTP},
+  morestring=[b]",
+  morecomment=[l]{//},
+  sensitive=true,
+}
+
+\lstset{
+  backgroundcolor=\color{codebg},
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{codekeyword}\bfseries,
+  stringstyle=\color{codestring},
+  commentstyle=\color{codecomment}\itshape,
+  breaklines=true,
+  breakatwhitespace=true,
+  showstringspaces=false,
+  frame=single,
+  framerule=0pt,
+  rulecolor=\color{codebg},
+  xleftmargin=8pt,
+  framexleftmargin=4pt,
+  framextopmargin=4pt,
+  framexbottommargin=4pt,
+  aboveskip=10pt,
+  belowskip=10pt,
+}
+
+% ---------------------------------------------------------------------
+% Headings
+% ---------------------------------------------------------------------
+\titleformat{\section}{\Large\bfseries\color{tableheader}}{\thesection}{0.6em}{}
+\titleformat{\subsection}{\large\bfseries}{\thesubsection}{0.5em}{}
+\titlespacing*{\section}{0pt}{18pt}{8pt}
+\titlespacing*{\subsection}{0pt}{14pt}{6pt}
+
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0.4pt}
+\fancyhead[L]{Reportes API · Manual de servicios}
+\fancyhead[R]{v1.0}
+\fancyfoot[C]{\thepage\,/\,\pageref{LastPage}}
+
+% ---------------------------------------------------------------------
+% Endpoint command (\endpoint is reserved in LaTeX, so use \apicall)
+% ---------------------------------------------------------------------
+\newcommand{\apicall}[3]{%
+  \par\vspace{8pt}\noindent
+  \colorbox{tableheader}{\color{white}\ttfamily\bfseries\ #1\ }\,%
+  \texttt{\textbf{#2}}\ \textit{\textcolor{codecomment}{#3}}\par%
+  \vspace{4pt}
+}
+
+% ---------------------------------------------------------------------
+% Title
+% ---------------------------------------------------------------------
+\title{\bfseries Reportes API\\\large Manual de servicios}
+\author{Proyecto Integrador · Kotlin (GPS y Cámara)}
+\date{\today}
+
+% ---------------------------------------------------------------------
+% Document
+% ---------------------------------------------------------------------
+\begin{document}
+\maketitle
+\thispagestyle{empty}
+
+\begin{center}
+\small
+Backend FastAPI + SQLite que da servicio a la app Android de reportes geolocalizados.\\
+Especificación de los endpoints, modelos de datos, autenticación y despliegue.
+\end{center}
+
+\vspace{1cm}
+\tableofcontents
+\newpage
+
+% =====================================================================
+\section{Introducción}
+% =====================================================================
+
+Este documento describe los servicios HTTP expuestos por el backend \texttt{Reportes API}.
+La API se construye sobre \textbf{FastAPI} y persiste datos en \textbf{SQLite}.
+Su consumidor principal es la app Android del mismo repositorio, pero al exponer JSON estándar
+puede consumirse desde cualquier cliente.
+
+\textbf{URL base por defecto:} \texttt{http://localhost:8000/}.
+Desde un emulador Android se utiliza \texttt{http://10.0.2.2:8000/}; desde un dispositivo físico, la
+IP LAN del PC anfitrión.
+
+\textbf{Formato de intercambio:} JSON con \texttt{Content-Type: application/json}, excepto el endpoint de
+creación de reportes que utiliza \texttt{multipart/form-data} por incluir un archivo de imagen.
+
+% =====================================================================
+\section{Arquitectura}
+% =====================================================================
+
+El backend está organizado en capas siguiendo el principio de separación de responsabilidades:
+
+\begin{lstlisting}[basicstyle=\ttfamily\footnotesize]
+backend/app/
++-- main.py        # construccion del app FastAPI, CORS, montaje de uploads/
++-- config.py      # Settings (SECRET_KEY, TTLs, paths) desde .env
++-- database.py    # engine SQLAlchemy, SessionLocal, Base, get_db
++-- models.py      # User, Report (SQLAlchemy ORM)
++-- schemas.py     # Pydantic (UserCreate, AuthResponse, ReportOut, ...)
++-- security.py    # hashing bcrypt + JWT (access + refresh)
++-- deps.py        # HTTPBearer + get_current_user
++-- routers/
+    +-- auth.py    # /auth/{register,login,refresh,me}
+    +-- reports.py # /reports (GET, POST multipart, GET by id)
+\end{lstlisting}
+
+\textbf{Flujo de una petición autenticada}:
+
+\begin{lstlisting}[basicstyle=\ttfamily\footnotesize]
+Cliente Android
+   |  Authorization: Bearer <access_token>
+   v
+FastAPI router  --(Depends HTTPBearer)--> deps.get_current_user
+   |                                         |
+   |                                         | decode_access_token (jose)
+   |                                         | db.get(User, id)
+   |<----------------- User ------------------+
+   v
+Logica del endpoint
+   |
+   v
+SQLAlchemy session  ----------------------> SQLite (reports.db)
+   |
+   v
+Respuesta Pydantic --> JSON
+\end{lstlisting}
+
+% =====================================================================
+\section{Configuración}
+% =====================================================================
+
+Variables leídas desde \texttt{backend/.env} (ver \texttt{.env.example}):
+
+\begin{tabularx}{\linewidth}{lXl}
+\toprule
+\textbf{Variable} & \textbf{Descripción} & \textbf{Default} \\
+\midrule
+\texttt{SECRET\_KEY}                   & Firma de JWT (HS256). Rotar en producción. & \textit{requerido} \\
+\texttt{ACCESS\_TOKEN\_EXPIRE\_MINUTES} & TTL del access token.                      & \texttt{60} \\
+\texttt{REFRESH\_TOKEN\_EXPIRE\_DAYS}  & TTL del refresh token.                     & \texttt{7} \\
+\texttt{DATABASE\_URL}                 & URL de SQLAlchemy. SQLite por defecto.     & \texttt{sqlite:///./reports.db} \\
+\texttt{UPLOADS\_DIR}                  & Carpeta donde se guardan las imágenes.     & \texttt{uploads} \\
+\bottomrule
+\end{tabularx}
+
+\subsection{Levantar el servicio}
+
+\begin{lstlisting}[language=bash]
+cd backend
+python3.12 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env       # editar SECRET_KEY
+uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+\end{lstlisting}
+
+Una vez en marcha:
+\begin{itemize}[leftmargin=*]
+  \item Documentación interactiva (Swagger): \url{http://localhost:8000/docs}
+  \item Esquema OpenAPI: \url{http://localhost:8000/openapi.json}
+  \item Health check: \url{http://localhost:8000/health}
+\end{itemize}
+
+% =====================================================================
+\section{Modelos de datos}
+% =====================================================================
+
+\subsection{User}
+
+\begin{tabularx}{\linewidth}{lXl}
+\toprule
+\textbf{Campo} & \textbf{Tipo} & \textbf{Notas} \\
+\midrule
+\texttt{id}         & int      & PK autoincremental. \\
+\texttt{name}       & string   & Nombre completo. \\
+\texttt{email}      & string   & Único, validado como email. \\
+\texttt{created\_at} & datetime & Timestamp UTC al crearse. \\
+\bottomrule
+\end{tabularx}
+
+\subsection{Report}
+
+\begin{tabularx}{\linewidth}{lXl}
+\toprule
+\textbf{Campo} & \textbf{Tipo} & \textbf{Notas} \\
+\midrule
+\texttt{id}           & int      & PK autoincremental. \\
+\texttt{user\_id}     & int      & FK al usuario que lo creó. \\
+\texttt{title}        & string   & 1--160 caracteres. \\
+\texttt{description}  & string   & 1--2000 caracteres. \\
+\texttt{latitude}     & float    & Coordenada GPS. \\
+\texttt{longitude}    & float    & Coordenada GPS. \\
+\texttt{photo\_url}   & string   & URL pública al archivo en \texttt{/uploads/...}. \\
+\texttt{created\_at}  & datetime & Timestamp UTC al crearse. \\
+\bottomrule
+\end{tabularx}
+
+% =====================================================================
+\section{Autenticación}
+% =====================================================================
+
+La API utiliza \textbf{JWT (HS256)} en dos variantes:
+
+\begin{itemize}[leftmargin=*]
+  \item \textbf{access\_token} — TTL corto (60 min por defecto). Se envía en cada petición protegida
+        con la cabecera \texttt{Authorization: Bearer <token>}.
+  \item \textbf{refresh\_token} — TTL largo (7 días por defecto). Solo se usa contra
+        \texttt{/auth/refresh} para obtener un nuevo \texttt{access\_token}.
+\end{itemize}
+
+El payload del JWT incluye \texttt{sub} (id del usuario), \texttt{type} (\texttt{access} o
+\texttt{refresh}), \texttt{iat} y \texttt{exp}. El campo \texttt{type} evita que un refresh token sea
+aceptado donde se espera un access (y viceversa).
+
+\subsection{Formato de error de autenticación}
+
+Cualquier endpoint protegido devuelve \texttt{401 Unauthorized} si:
+\begin{itemize}[leftmargin=*]
+  \item No se envía la cabecera \texttt{Authorization}.
+  \item El token es inválido, expirado o de tipo incorrecto.
+  \item El usuario referenciado por el token ya no existe.
+\end{itemize}
+
+% =====================================================================
+\section{Formato de errores}
+% =====================================================================
+
+Todas las respuestas de error siguen el formato de FastAPI:
+
+\begin{lstlisting}[language=httpjson]
+{
+  "detail": "Mensaje legible para humanos"
+}
+\end{lstlisting}
+
+Para errores de validación de Pydantic (\texttt{422}), \texttt{detail} puede ser una lista de
+problemas por campo. La app Android trata cualquier 4xx con \texttt{detail} como mensaje a mostrar.
+
+% =====================================================================
+\section{Endpoints}
+% =====================================================================
+
+\subsection{Health}
+
+\apicall{GET}{/health}{No requiere autenticación}
+
+Comprobación rápida de que el servicio responde.
+
+\textbf{Respuesta 200}
+\begin{lstlisting}[language=httpjson]
+{ "status": "ok" }
+\end{lstlisting}
+
+% ------------------------------------------------------------------
+\subsection{Registrar usuario}
+% ------------------------------------------------------------------
+
+\apicall{POST}{/auth/register}{No requiere autenticación}
+
+Crea un nuevo usuario y devuelve sus tokens.
+
+\textbf{Cuerpo}
+\begin{lstlisting}[language=httpjson]
+{
+  "name": "Ada Lovelace",
+  "email": "ada@example.com",
+  "password": "secret123"
+}
+\end{lstlisting}
+
+\textbf{Reglas de validación}
+\begin{itemize}[leftmargin=*]
+  \item \texttt{name}: 1--120 caracteres.
+  \item \texttt{email}: formato válido y no registrado previamente.
+  \item \texttt{password}: 6--128 caracteres.
+\end{itemize}
+
+\textbf{Respuesta 201}
+\begin{lstlisting}[language=httpjson]
+{
+  "user": {
+    "id": 1,
+    "name": "Ada Lovelace",
+    "email": "ada@example.com",
+    "created_at": "2026-05-12T14:00:00"
+  },
+  "access_token": "eyJhbGciOiJIUzI1NiIs...",
+  "refresh_token": "eyJhbGciOiJIUzI1NiIs...",
+  "token_type": "bearer"
+}
+\end{lstlisting}
+
+\textbf{Errores}
+\begin{itemize}[leftmargin=*]
+  \item \texttt{409 Conflict} — el email ya está registrado.
+  \item \texttt{422 Unprocessable Entity} — campos inválidos.
+\end{itemize}
+
+% ------------------------------------------------------------------
+\subsection{Login}
+% ------------------------------------------------------------------
+
+\apicall{POST}{/auth/login}{No requiere autenticación}
+
+Autentica con email y contraseña.
+
+\textbf{Cuerpo}
+\begin{lstlisting}[language=httpjson]
+{ "email": "ada@example.com", "password": "secret123" }
+\end{lstlisting}
+
+\textbf{Respuesta 200} — idéntica a \texttt{/auth/register}.
+
+\textbf{Errores}
+\begin{itemize}[leftmargin=*]
+  \item \texttt{401 Unauthorized} — email o contraseña incorrectos.
+\end{itemize}
+
+% ------------------------------------------------------------------
+\subsection{Refresh}
+% ------------------------------------------------------------------
+
+\apicall{POST}{/auth/refresh}{No requiere autenticación}
+
+Renueva el access token usando el refresh token. La app Android lo invoca
+automáticamente desde el \texttt{TokenAuthenticator} cuando una petición devuelve \texttt{401}.
+
+\textbf{Cuerpo}
+\begin{lstlisting}[language=httpjson]
+{ "refresh_token": "eyJhbGciOiJIUzI1NiIs..." }
+\end{lstlisting}
+
+\textbf{Respuesta 200}
+\begin{lstlisting}[language=httpjson]
+{ "access_token": "eyJhbGciOiJIUzI1NiIs...", "token_type": "bearer" }
+\end{lstlisting}
+
+\textbf{Errores}
+\begin{itemize}[leftmargin=*]
+  \item \texttt{401 Unauthorized} — refresh token inválido, expirado o tipo incorrecto.
+\end{itemize}
+
+% ------------------------------------------------------------------
+\subsection{Usuario actual}
+% ------------------------------------------------------------------
+
+\apicall{GET}{/auth/me}{Bearer \textit{required}}
+
+Devuelve los datos del usuario asociado al access token.
+
+\textbf{Respuesta 200}
+\begin{lstlisting}[language=httpjson]
+{
+  "id": 1,
+  "name": "Ada Lovelace",
+  "email": "ada@example.com",
+  "created_at": "2026-05-12T14:00:00"
+}
+\end{lstlisting}
+
+% ------------------------------------------------------------------
+\subsection{Listar reportes}
+% ------------------------------------------------------------------
+
+\apicall{GET}{/reports}{Bearer \textit{required}}
+
+Devuelve todos los reportes ordenados del más reciente al más antiguo.
+
+\textbf{Respuesta 200}
+\begin{lstlisting}[language=httpjson]
+[
+  {
+    "id": 7,
+    "title": "Bache en avenida 5",
+    "description": "Hueco grande, peligroso para motos",
+    "latitude": 19.4326,
+    "longitude": -99.1332,
+    "photo_url": "http://localhost:8000/uploads/abc...def.jpg",
+    "created_at": "2026-05-12T14:10:21",
+    "user_id": 1
+  },
+  ...
+]
+\end{lstlisting}
+
+% ------------------------------------------------------------------
+\subsection{Crear reporte}
+% ------------------------------------------------------------------
+
+\apicall{POST}{/reports}{Bearer \textit{required} · multipart}
+
+Crea un reporte con evidencia fotográfica.
+
+\textbf{Cuerpo (multipart/form-data)}
+\begin{tabularx}{\linewidth}{lXl}
+\toprule
+\textbf{Campo} & \textbf{Descripción} & \textbf{Obligatorio} \\
+\midrule
+\texttt{title}       & 1--160 caracteres. & sí \\
+\texttt{description} & 1--2000 caracteres. & sí \\
+\texttt{latitude}    & Coordenada GPS (float). & sí \\
+\texttt{longitude}   & Coordenada GPS (float). & sí \\
+\texttt{photo}       & Archivo JPEG, PNG o WebP. & sí \\
+\bottomrule
+\end{tabularx}
+
+\textbf{Ejemplo con cURL}
+\begin{lstlisting}[language=bash]
+curl -X POST http://localhost:8000/reports \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -F "title=Bache en avenida 5" \
+  -F "description=Hueco grande" \
+  -F "latitude=19.4326" \
+  -F "longitude=-99.1332" \
+  -F "photo=@foto.jpg"
+\end{lstlisting}
+
+\textbf{Respuesta 201} — un objeto \texttt{Report} (ver listado).
+
+\textbf{Errores}
+\begin{itemize}[leftmargin=*]
+  \item \texttt{400 Bad Request} — archivo vacío.
+  \item \texttt{415 Unsupported Media Type} — tipo MIME no permitido.
+  \item \texttt{422 Unprocessable Entity} — campos faltantes o longitudes fuera de rango.
+\end{itemize}
+
+% ------------------------------------------------------------------
+\subsection{Detalle de reporte}
+% ------------------------------------------------------------------
+
+\apicall{GET}{/reports/\{id\}}{Bearer \textit{required}}
+
+Devuelve un reporte por su id.
+
+\textbf{Errores}
+\begin{itemize}[leftmargin=*]
+  \item \texttt{404 Not Found} — el id no existe.
+\end{itemize}
+
+% ------------------------------------------------------------------
+\subsection{Imágenes (estático)}
+% ------------------------------------------------------------------
+
+\apicall{GET}{/uploads/\{filename\}}{No requiere autenticación}
+
+Sirve la imagen guardada al crear el reporte. La URL completa la genera el backend en el campo
+\texttt{photo\_url} de cada \texttt{Report}.
+
+% =====================================================================
+\section{Códigos HTTP utilizados}
+% =====================================================================
+
+\begin{tabularx}{\linewidth}{lX}
+\toprule
+\textbf{Código} & \textbf{Significado en esta API} \\
+\midrule
+200 OK                       & Petición correcta con cuerpo. \\
+201 Created                  & Recurso creado con éxito (\texttt{/auth/register}, \texttt{POST /reports}). \\
+400 Bad Request              & Archivo de foto vacío. \\
+401 Unauthorized             & Token ausente, inválido, expirado o credenciales incorrectas. \\
+403 Forbidden                & Reservado. \\
+404 Not Found                & Recurso inexistente (p. ej. \texttt{GET /reports/9999}). \\
+409 Conflict                 & Email ya registrado. \\
+415 Unsupported Media Type   & Tipo de imagen no soportado. \\
+422 Unprocessable Entity     & Validación Pydantic (longitudes, formatos). \\
+\bottomrule
+\end{tabularx}
+
+% =====================================================================
+\section{Tests}
+% =====================================================================
+
+La carpeta \texttt{backend/tests} contiene la suite \texttt{pytest} (20 tests) que cubre los
+caminos felices y los principales errores de cada endpoint.
+
+\begin{lstlisting}[language=bash]
+cd backend
+.venv/bin/python -m pytest -v
+\end{lstlisting}
+
+\textbf{Cobertura por archivo}
+\begin{itemize}[leftmargin=*]
+  \item \texttt{test\_auth.py} — registro, duplicados, login, errores, refresh, \texttt{/me}.
+  \item \texttt{test\_reports.py} — creación multipart, validación de tipo MIME, listado en orden,
+        detalle, 404, autenticación requerida, health endpoint público.
+\end{itemize}
+
+% =====================================================================
+\section{Despliegue}
+% =====================================================================
+
+El proyecto está pensado para correr en local durante la demostración. Para subirlo a un VPS:
+
+\begin{enumerate}[leftmargin=*]
+  \item Generar una \texttt{SECRET\_KEY} aleatoria suficientemente larga.
+  \item Configurar HTTPS (terminador TLS delante de \texttt{uvicorn}, p. ej. Caddy o Nginx).
+  \item Restringir \texttt{CORS} a los orígenes reales en \texttt{app/main.py}.
+  \item Considerar migrar a PostgreSQL editando \texttt{DATABASE\_URL}.
+  \item Servir \texttt{/uploads} con un CDN o detrás del reverse proxy.
+\end{enumerate}
+
+\end{document}

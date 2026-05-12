@@ -1,0 +1,59 @@
+<resources>
+    <string name="app_name">Reportes</string>
+
+    <!-- Auth -->
+    <string name="auth_email">Correo electrónico</string>
+    <string name="auth_password">Contraseña</string>
+    <string name="auth_name">Nombre completo</string>
+    <string name="auth_login_title">Iniciar sesión</string>
+    <string name="auth_login_action">Entrar</string>
+    <string name="auth_login_link">¿Ya tienes cuenta? Inicia sesión</string>
+    <string name="auth_register_title">Crear cuenta</string>
+    <string name="auth_register_action">Registrarme</string>
+    <string name="auth_register_link">¿No tienes cuenta? Regístrate</string>
+    <string name="auth_error_invalid_credentials">Credenciales inválidas</string>
+    <string name="auth_error_required">Completa todos los campos</string>
+    <string name="auth_error_password_short">La contraseña debe tener al menos 6 caracteres</string>
+
+    <!-- Reports list -->
+    <string name="reports_title">Reportes</string>
+    <string name="reports_empty">Aún no hay reportes. Toca el botón + para crear uno.</string>
+    <string name="reports_logout">Cerrar sesión</string>
+    <string name="reports_logout_confirm_title">Cerrar sesión</string>
+    <string name="reports_logout_confirm_message">¿Seguro que quieres cerrar la sesión?</string>
+    <string name="reports_create_action">Crear reporte</string>
+
+    <!-- Create -->
+    <string name="create_title">Nuevo reporte</string>
+    <string name="create_field_title">Título</string>
+    <string name="create_field_description">Descripción</string>
+    <string name="create_photo">Foto</string>
+    <string name="create_take_photo">Tomar foto</string>
+    <string name="create_retake_photo">Tomar otra foto</string>
+    <string name="create_location">Ubicación GPS</string>
+    <string name="create_location_loading">Obteniendo ubicación…</string>
+    <string name="create_location_unavailable">Ubicación no disponible</string>
+    <string name="create_location_refresh">Actualizar ubicación</string>
+    <string name="create_submit">Enviar reporte</string>
+    <string name="create_error_photo">Toma una foto del reporte</string>
+    <string name="create_error_location">Espera a obtener tu ubicación</string>
+    <string name="create_error_title">Escribe un título</string>
+    <string name="create_error_description">Escribe una descripción</string>
+    <string name="create_permissions_required">Se necesitan permisos de cámara y ubicación</string>
+    <string name="create_permissions_open_settings">Abrir ajustes</string>
+
+    <!-- Detail -->
+    <string name="detail_title">Reporte</string>
+    <string name="detail_coordinates">Lat: %1$.6f, Lng: %2$.6f</string>
+    <string name="detail_open_in_maps">Abrir en Maps</string>
+
+    <!-- Common -->
+    <string name="common_retry">Reintentar</string>
+    <string name="common_cancel">Cancelar</string>
+    <string name="common_confirm">Aceptar</string>
+    <string name="common_error_generic">Algo salió mal. Inténtalo de nuevo.</string>
+    <string name="common_error_network">Sin conexión con el servidor</string>
+    <string name="common_loading">Cargando…</string>
+    <string name="content_desc_photo">Foto del reporte</string>
+    <string name="content_desc_back">Volver</string>
+</resources>
